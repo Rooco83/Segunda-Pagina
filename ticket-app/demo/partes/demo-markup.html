@@ -1,0 +1,42 @@
+
+  <!-- DEMO: PLANILLA DE EJEMPLO (estilo Google Sheets) -->
+  <section id="planilla" class="screen">
+    <header><img data-logo="1" alt="Venue"><div><div class="htxt">📊 Planilla de ejemplo</div><div class="hsub">Así queda en Google Sheets</div></div><button class="back" onclick="cerrarPlanilla()">✕</button></header>
+    <div class="pl-wrap">
+      <p class="pl-intro">Cada titular de tarjeta tiene su planilla (una solapa por vencimiento) y cada evento de Caja Chica la suya. Lo que cargues en la demo aparece acá.</p>
+      <div class="pl-files" id="plFiles"></div>
+      <div class="pl-ruta" id="plRuta"></div>
+      <div class="gs">
+        <div class="gs-top"><span class="gs-ico" aria-hidden="true"></span><div><div class="gs-name" id="plName"></div><div class="gs-menu">Archivo Editar Ver Insertar Formato Datos Herramientas</div></div></div>
+        <div class="gs-fx"><i>fx</i><span id="plFx"></span></div>
+        <div class="gs-scroll" id="plScroll"><table class="gs-grid" id="plGrid"></table></div>
+        <div class="gs-tabs" id="plTabs"></div>
+      </div>
+      <p class="pl-nota">Tocá una celda para ver su contenido o fórmula, y el link de IMAGEN para ver el comprobante. Los totales y el saldo son fórmulas: en la real se actualizan solos. En Caja Chica podés probar escribir el efectivo entregado en la celda amarilla. Todo se borra al recargar la página.</p>
+    </div>
+  </section>
+
+  <!-- DEMO: elegir comprobante de ejemplo -->
+  <div class="modal-bg" id="dEj">
+    <div class="modal dmodal">
+      <h3>Elegí un comprobante de ejemplo</h3>
+      <p>Son ficticios. La IA de la demo los "lee" como lo hace Gemini en la app real.</p>
+      <div class="ej-list" id="ejList"></div>
+      <div class="mbtns"><button class="m2" onclick="cerrarEj()">Cancelar</button></div>
+    </div>
+  </div>
+
+  <!-- DEMO: avisos (reemplazan a los alert/confirm del navegador) -->
+  <div class="modal-bg" id="dAlert">
+    <div class="modal"><p id="dAlertTxt"></p><div class="mbtns"><button class="m1" id="dAlertOk">Entendido</button></div></div>
+  </div>
+  <div class="modal-bg" id="dConf">
+    <div class="modal"><p id="dConfTxt"></p><div class="mbtns"><button class="m1" id="dConfSi">Cargarlo igual</button><button class="m2" id="dConfNo">Cancelar</button></div></div>
+  </div>
+
+  <!-- DEMO: ver comprobante -->
+  <div class="modal-bg" id="dVer">
+    <div class="dver"><button class="dver-x" onclick="cerrarVer()" aria-label="Cerrar">✕</button><div id="dVerBody"></div></div>
+  </div>
+
+  <div class="dsnack" id="dSnack"><button onclick="verUltimo()">📊 Ver cómo quedó en la planilla</button></div>
