@@ -875,12 +875,14 @@ function aplicarDesplegableCCO_(hoja, c, rangoLista) {
 }
 
 // Todas las planillas "Rendicion …" debajo de una carpeta (sin entrar a las carpetas de Imágenes).
+// En la carpeta de prueba también toma las copias ("Copia de Rendicion …").
 function listarPlanillas_(carpetaId) {
   const out = [], pend = [DriveApp.getFolderById(carpetaId)];
+  const patron = carpetaId === CONFIG.ROOT_FOLDER_ID ? /^Rendicion/ : /^(Copia de )?Rendicion/i;
   while (pend.length) {
     const f = pend.pop();
     const files = f.getFilesByType(MimeType.GOOGLE_SHEETS);
-    while (files.hasNext()) { const x = files.next(); if (x.getName().indexOf('Rendicion') === 0) out.push(x); }
+    while (files.hasNext()) { const x = files.next(); if (patron.test(x.getName())) out.push(x); }
     const subs = f.getFolders();
     while (subs.hasNext()) { const s = subs.next(); if (s.getName() !== CONFIG.CARPETA_IMAGENES) pend.push(s); }
   }
