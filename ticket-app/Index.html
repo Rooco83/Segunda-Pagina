@@ -408,8 +408,13 @@
     document.querySelectorAll('[data-logo]').forEach(function(i){i.src=LOGO;});
 
     // ── Versión de la app + Novedades ────────────────────────────────
-    var APP_VERSION = '1.2.4';
+    var APP_VERSION = '1.2.5';
     var CHANGELOG = {
+      '1.2.5': [
+        ['📋','<b>Planillas con desplegable:</b> en Sheets, la columna <b>EVENTO (CCO)</b> ahora es una lista para elegir. Escribí parte del nombre y te lo busca. Se actualiza sola desde la planilla matriz.'],
+        ['✍️','Lo que ya estaba cargado <b>no cambió</b>. Si un evento viejo no está en la lista, queda como está (con un aviso en la esquina); podés corregirlo eligiéndolo del desplegable cuando quieras.'],
+        ['📱','La ventana de <b>Novedades</b> ahora entra bien en el celular.']
+      ],
       '1.2.4': [
         ['📅','<b>Tarjeta, año nuevo:</b> desde 2027 cada año tiene <b>su propia planilla y carpeta</b> (Enero a Diciembre). Se crea sola.'],
         ['🎨','<b>Nuevo look:</b> pantallas más prolijas, casillas más finas y la <b>moneda</b> ya no se corta.'],

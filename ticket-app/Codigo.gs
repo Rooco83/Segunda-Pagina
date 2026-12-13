@@ -316,6 +316,7 @@ function procesarTicket(p) {
     const headers = esTarjeta ? ENC_TARJETA : ENC_CAJA;
     const ss = getSpreadsheetIn_(carpetaDestino, ssName);
     const hoja = getOrCreateHoja_(ss, solapa, esTarjeta ? (p.titular || '') : (p.cco || ''), esTarjeta ? solapa : '', headers);
+    prepararCCO_(ss, hoja); // desplegable de EVENTO (CCO) conectado a la planilla matriz (nunca frena la carga)
 
     // Devolución (Nota de crédito) — SOLO Tarjeta: el importe se guarda en NEGATIVO para que reste del total.
     const esDevol = esTarjeta && (p.devolucion === true || esNotaCredito_(p.tipoComprobante));
@@ -723,4 +724,220 @@ function textoSeguro_(v) {
 
 function limpiarNombre_(t) {
   return String(t).replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────
+//  5) Desplegable de EVENTO (CCO) en las planillas
+//     Cada planilla tiene una solapa OCULTA "_listas" con los eventos de la planilla matriz
+//     (los mismos que muestra la app). La columna EVENTO (CCO) toma su desplegable de ahí.
+//     La lista se mantiene al día sola cada vez que cambia la matriz (ver activarActualizacionAutomatica).
+//     NUNCA se cambian los datos ya cargados: un evento que no esté en la matriz queda como está, con aviso.
+//
+//  Para las planillas que ya existen, correr UNA vez desde el editor (botón ▶ Ejecutar), en este orden:
+//    1) revisarPlanillas()                → solo informa, no cambia nada
+//    2) probarEnCarpetaDePrueba()         → aplica solo en la carpeta CARPETA_PRUEBA (copias)
+//    3) actualizarTodasLasPlanillas()     → aplica en todas (si se corta por tiempo, se vuelve a correr)
+//    4) activarActualizacionAutomatica()  → la lista se actualiza sola cuando cambia la matriz
+// ─────────────────────────────────────────────────────────────────────────
+const HOJA_LISTAS = '_listas';
+const PROP_HASH_CCOS = 'CCOS_HASH';
+const CARPETA_PRUEBA = ''; // para el paso 2: pegá acá el ID de una carpeta con COPIAS de planillas
+
+function revisarPlanillas() {
+  Logger.log(informeCCO_('REVISIÓN (no se cambió nada)', recorrerPlanillas_('informar', CONFIG.ROOT_FOLDER_ID)));
+}
+function probarEnCarpetaDePrueba() {
+  if (!CARPETA_PRUEBA) throw new Error('Primero pegá el ID de la carpeta de prueba en CARPETA_PRUEBA (arriba de esta función).');
+  Logger.log(informeCCO_('PRUEBA en la carpeta de prueba', recorrerPlanillas_('aplicar', CARPETA_PRUEBA)));
+}
+function actualizarTodasLasPlanillas() {
+  const res = recorrerPlanillas_('aplicar', CONFIG.ROOT_FOLDER_ID);
+  if (!res.pendientes && !res.errores.length) PropertiesService.getScriptProperties().setProperty(PROP_HASH_CCOS, res.hash);
+  Logger.log(informeCCO_('ACTUALIZACIÓN de todas las planillas', res));
+}
+
+// Activa la actualización automática de la lista: apenas se edita la planilla matriz y, por las dudas, cada hora.
+function activarActualizacionAutomatica() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'sincronizarListaDeEventos') ScriptApp.deleteTrigger(t);
+  });
+  const msg = [];
+  try {
+    ScriptApp.newTrigger('sincronizarListaDeEventos').forSpreadsheet(CONFIG.INFO_SHEET_ID).onChange().create();
+    msg.push('✓ Se actualiza al editar la planilla matriz.');
+  } catch (e) {
+    msg.push('✗ No se pudo activar "al editar la matriz" (' + e.message + '). Igual queda la actualización de cada hora.');
+  }
+  ScriptApp.newTrigger('sincronizarListaDeEventos').timeBased().everyHours(1).create();
+  msg.push('✓ Se revisa además cada hora, por las dudas.');
+  Logger.log(msg.join('\n'));
+}
+
+// La llaman los disparadores. Si la lista de eventos de la matriz no cambió, no hace nada.
+function sincronizarListaDeEventos() {
+  const lock = LockService.getUserLock(); // aparte del candado de la app: nunca demora una carga de gastos
+  if (!lock.tryLock(1000)) return;        // ya hay una actualización en curso
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const lista = leerCCOs_(), hash = hashLista_(lista);
+    if (props.getProperty(PROP_HASH_CCOS) === hash) return;
+    try { CacheService.getScriptCache().remove(CACHE_OPCIONES); } catch (e) {} // la app también ve el cambio al instante
+    const t0 = Date.now(), archivos = listarPlanillas_(CONFIG.ROOT_FOLDER_ID);
+    let completo = true;
+    for (var i = 0; i < archivos.length; i++) {
+      if (Date.now() - t0 > 5 * 60 * 1000) { completo = false; break; } // sigue en la próxima corrida
+      try { asegurarListas_(SpreadsheetApp.open(archivos[i]), lista, hash); } catch (e) { completo = false; }
+    }
+    if (completo) props.setProperty(PROP_HASH_CCOS, hash);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Al guardar un gasto: se asegura de que esa planilla tenga la lista y el desplegable. Nunca frena la carga.
+function prepararCCO_(ss, hoja) {
+  try {
+    let listas = ss.getSheetByName(HOJA_LISTAS);
+    if (!listas || String(listas.getRange('B1').getValue()) === '') {
+      const op = cacheLeer_(CACHE_OPCIONES);
+      const lista = (op && op.ccos && op.ccos.length) ? op.ccos : leerCCOs_();
+      asegurarListas_(ss, lista, hashLista_(lista));
+      listas = ss.getSheetByName(HOJA_LISTAS);
+    }
+    const c = columnaCCO_(hoja);
+    if (c && !tieneDesplegableCCO_(hoja, c)) aplicarDesplegableCCO_(hoja, c, listas.getRange('A2:A'));
+  } catch (e) {
+    console.log('prepararCCO_: ' + e.message);
+  }
+}
+
+// Crea o actualiza la solapa oculta con la lista de eventos. Devuelve true si escribió algo.
+function asegurarListas_(ss, lista, hash) {
+  let h = ss.getSheetByName(HOJA_LISTAS), nueva = false;
+  if (!h) {
+    h = ss.insertSheet(HOJA_LISTAS, ss.getNumSheets());
+    h.getRange('A1').setValue('EVENTOS (CCO) — se actualiza sola desde la planilla matriz. No editar.').setFontWeight('bold');
+    h.setColumnWidth(1, 380);
+    try { h.protect().setDescription('Lista de eventos de la app de Rendiciones').setWarningOnly(true); } catch (e) {}
+    h.hideSheet();
+    nueva = true;
+  }
+  if (!nueva && String(h.getRange('B1').getValue()) === hash) return false;
+  if (h.getMaxRows() < lista.length + 1) h.insertRowsAfter(h.getMaxRows(), lista.length + 1 - h.getMaxRows());
+  if (h.getMaxRows() > 1) h.getRange(2, 1, h.getMaxRows() - 1, 1).clearContent();
+  if (lista.length) h.getRange(2, 1, lista.length, 1).setNumberFormat('@').setValues(lista.map(function (v) { return [v]; }));
+  h.getRange('B1').setValue(hash).setFontColor('#ffffff'); // marca de versión de la lista (invisible)
+  return true;
+}
+
+// Huella de la lista: sirve para saber si la matriz cambió sin comparar todo.
+function hashLista_(lista) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, lista.join('\n'), Utilities.Charset.UTF_8);
+  let hex = 'v';
+  for (var i = 0; i < bytes.length; i++) hex += ('0' + ((bytes[i] + 256) % 256).toString(16)).slice(-2);
+  return hex;
+}
+
+// Ubica la columna EVENTO (CCO) de una solapa de gastos por su encabezado (sirve para planillas viejas y nuevas).
+// Devuelve { col, firstDataRow } o null si la solapa no es de gastos.
+function columnaCCO_(hoja) {
+  const nf = Math.min(15, hoja.getMaxRows()), nc = Math.min(30, hoja.getMaxColumns());
+  const vals = hoja.getRange(1, 1, nf, nc).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).trim().toUpperCase() !== 'ORDEN') continue;
+    for (var j = 1; j < vals[i].length; j++) {
+      const t = String(vals[i][j]).trim().toUpperCase();
+      if (t.indexOf('CCO') > -1 || t === 'EVENTO') return { col: j + 1, firstDataRow: i + 2 };
+    }
+    return null;
+  }
+  return null;
+}
+
+function tieneDesplegableCCO_(hoja, c) {
+  const dv = hoja.getRange(c.firstDataRow, c.col).getDataValidation();
+  if (!dv || dv.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) return false;
+  const r = dv.getCriteriaValues()[0];
+  return !!(r && r.getSheet && r.getSheet().getName() === HOJA_LISTAS);
+}
+
+// Pone el desplegable en toda la columna EVENTO (CCO), desde la primera fila de datos. No cambia ningún valor.
+function aplicarDesplegableCCO_(hoja, c, rangoLista) {
+  const filas = hoja.getMaxRows() - c.firstDataRow + 1;
+  if (filas < 1) return;
+  const regla = SpreadsheetApp.newDataValidation()
+    .requireValueInRange(rangoLista, true)
+    .setAllowInvalid(true) // lo que no esté en la lista se acepta igual y queda marcado para revisar
+    .setHelpText('Elegí el evento de la lista o escribí para buscarlo. La lista se actualiza sola desde la planilla matriz.')
+    .build();
+  hoja.getRange(c.firstDataRow, c.col, filas, 1).setDataValidation(regla);
+}
+
+// Todas las planillas "Rendicion …" debajo de una carpeta (sin entrar a las carpetas de Imágenes).
+function listarPlanillas_(carpetaId) {
+  const out = [], pend = [DriveApp.getFolderById(carpetaId)];
+  while (pend.length) {
+    const f = pend.pop();
+    const files = f.getFilesByType(MimeType.GOOGLE_SHEETS);
+    while (files.hasNext()) { const x = files.next(); if (x.getName().indexOf('Rendicion') === 0) out.push(x); }
+    const subs = f.getFolders();
+    while (subs.hasNext()) { const s = subs.next(); if (s.getName() !== CONFIG.CARPETA_IMAGENES) pend.push(s); }
+  }
+  return out;
+}
+
+// modo 'informar': no cambia nada. modo 'aplicar': pone la lista y el desplegable donde falten.
+function recorrerPlanillas_(modo, carpetaId) {
+  const t0 = Date.now(), lista = leerCCOs_(), hash = hashLista_(lista), enLista = {};
+  lista.forEach(function (v) { enLista[v] = true; });
+  const res = { hash: hash, eventos: lista.length, planillas: 0, solapas: 0, yaTenian: 0, agregados: 0, listas: 0,
+                otras: [], fueraDeLista: {}, pendientes: 0, errores: [] };
+  const archivos = listarPlanillas_(carpetaId);
+  for (var i = 0; i < archivos.length; i++) {
+    if (Date.now() - t0 > 5 * 60 * 1000) { res.pendientes = archivos.length - i; break; }
+    const file = archivos[i];
+    try {
+      const ss = SpreadsheetApp.open(file);
+      res.planillas++;
+      let listas = null;
+      if (modo === 'aplicar') {
+        if (asegurarListas_(ss, lista, hash)) res.listas++;
+        listas = ss.getSheetByName(HOJA_LISTAS);
+      }
+      ss.getSheets().forEach(function (hoja) {
+        if (hoja.getName() === HOJA_LISTAS) return;
+        const c = columnaCCO_(hoja);
+        if (!c) { if (hoja.getLastRow() > 0) res.otras.push(file.getName() + ' › ' + hoja.getName()); return; }
+        res.solapas++;
+        const last = hoja.getLastRow();
+        if (last >= c.firstDataRow) {
+          hoja.getRange(c.firstDataRow, c.col, last - c.firstDataRow + 1, 1).getValues().forEach(function (f) {
+            const v = String(f[0]).trim();
+            if (v && !enLista[v]) res.fueraDeLista[v] = (res.fueraDeLista[v] || 0) + 1;
+          });
+        }
+        if (tieneDesplegableCCO_(hoja, c)) { res.yaTenian++; return; }
+        if (modo === 'aplicar') { aplicarDesplegableCCO_(hoja, c, listas.getRange('A2:A')); res.agregados++; }
+      });
+    } catch (e) {
+      res.errores.push(file.getName() + ': ' + e.message);
+    }
+  }
+  return res;
+}
+
+function informeCCO_(titulo, r) {
+  const fuera = Object.keys(r.fueraDeLista);
+  const L = [titulo, '',
+    'Eventos en la planilla matriz: ' + r.eventos,
+    'Planillas encontradas: ' + r.planillas + ' · Solapas de gastos: ' + r.solapas,
+    'Ya tenían el desplegable: ' + r.yaTenian + (titulo.indexOf('REVISIÓN') === 0 ? ' · Les falta: ' + (r.solapas - r.yaTenian)
+      : ' · Desplegable agregado ahora: ' + r.agregados + ' · Listas creadas/actualizadas: ' + r.listas), ''];
+  L.push(fuera.length ? 'Eventos ya cargados que NO están en la matriz (quedan como están, marcados con aviso):' : 'Todos los eventos ya cargados están en la matriz.');
+  fuera.forEach(function (v) { L.push('  • ' + v + '  (' + r.fueraDeLista[v] + (r.fueraDeLista[v] === 1 ? ' fila)' : ' filas)')); });
+  if (r.otras.length) { L.push('', 'Solapas que no son de gastos (no se tocan):'); r.otras.forEach(function (o) { L.push('  • ' + o); }); }
+  if (r.errores.length) { L.push('', 'ERRORES:'); r.errores.forEach(function (e) { L.push('  • ' + e); }); }
+  if (r.pendientes) L.push('', '⏱️ Faltan ' + r.pendientes + ' planillas por el límite de tiempo: volvé a correr la misma función y sigue desde ahí.');
+  return L.join('\n');
 }

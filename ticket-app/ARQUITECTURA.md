@@ -60,6 +60,8 @@ abre la URL hasta que se arma la planilla.
      - Caja → `getOrCreateSubcarpeta_()` (`Caja Chica/<CCO>`) + solapa "Gastos"
   4. **`getSpreadsheetIn_()`** → busca o **crea la planilla** (`SpreadsheetApp.create` + `DriveApp.moveTo`)
   5. **`getOrCreateHoja_()`** → busca/crea la solapa; si es nueva, **`construirFormato_()`** arma el formato
+     - **`prepararCCO_()`** → se asegura de que la planilla tenga la solapa oculta **`_listas`** y que la
+       columna **EVENTO (CCO)** tenga el desplegable (si falla, el gasto se guarda igual)
   6. **`getOrCreateSubcarpeta_()`** → carpeta **`Imágenes`** (y en Tarjeta, subcarpeta del mes)
   7. **`siguienteNumeroDeOrden_()`** → próximo N° de orden
   8. **`guardarImagen_()`** → `DriveApp.createFile` guarda foto/PDF (o `guardarTextoManual_()`)
@@ -70,6 +72,23 @@ abre la URL hasta que se arma la planilla.
 ### 6) Cierre
 - El navegador recibe la respuesta → **`guardado()`** → toast "✅" o pantalla **Gracias**.
 - *Herramienta: navegador*
+
+### 7) Desplegable de EVENTO (CCO) en las planillas
+- Sheets no deja que un desplegable lea otro archivo, así que cada planilla `Rendicion…` lleva una
+  solapa **oculta** `_listas` con la copia de los eventos de la matriz (pestaña **CCOs**, desde 2025).
+- La columna **EVENTO (CCO)** de cada solapa de gastos usa esa lista (`requireValueInRange`,
+  con `setAllowInvalid(true)`: lo ya cargado que no esté en la lista **queda como está**, con aviso).
+- Se mantiene al día sola con **`sincronizarListaDeEventos()`**:
+  - disparador **al cambiar la matriz** (`onChange` de `INFO_SHEET_ID`) + uno de respaldo **cada hora**
+  - compara una huella (`CCOS_HASH` en PropertiesService); si la lista no cambió, no hace nada
+  - si cambió, reescribe `_listas` en todas las planillas y borra la memoria de la app (CacheService)
+- Funciones para correr a mano desde el editor (una sola vez, en este orden):
+  1. **`revisarPlanillas()`** → solo informa (no cambia nada)
+  2. **`probarEnCarpetaDePrueba()`** → aplica en una carpeta con copias (`CARPETA_PRUEBA`)
+  3. **`actualizarTodasLasPlanillas()`** → aplica en todas (si son muchas, se vuelve a correr y sigue)
+  4. **`activarActualizacionAutomatica()`** → crea los dos disparadores
+- Las planillas nuevas que crea la app ya nacen con el desplegable (`prepararCCO_()` en el paso 5).
+- *Herramientas: Apps Script + Google Sheets + ScriptApp (disparadores) + PropertiesService*
 
 ---
 
