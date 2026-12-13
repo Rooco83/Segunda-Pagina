@@ -82,11 +82,11 @@ abre la URL hasta que se arma la planilla.
   - disparador **al cambiar la matriz** (`onChange` de `INFO_SHEET_ID`) + uno de respaldo **cada hora**
   - compara una huella (`CCOS_HASH` en PropertiesService); si la lista no cambió, no hace nada
   - si cambió, reescribe `_listas` en todas las planillas y borra la memoria de la app (CacheService)
-- Funciones para correr a mano desde el editor (una sola vez, en este orden):
-  1. **`revisarPlanillas()`** → solo informa (no cambia nada)
-  2. **`probarEnCarpetaDePrueba()`** → aplica en una carpeta con copias (`CARPETA_PRUEBA`)
-  3. **`actualizarTodasLasPlanillas()`** → aplica en todas (si son muchas, se vuelve a correr y sigue)
-  4. **`activarActualizacionAutomatica()`** → crea los dos disparadores
+- Instalación: correr **una vez** desde el editor **`instalarDesplegables()`**. Crea los dos disparadores,
+  pone la lista y el desplegable en todas las planillas y, si no alcanza el tiempo de Google, sigue sola
+  con un disparador de un solo uso (`continuarInstalacionDesplegables`, recuerda dónde quedó en
+  `CCO_INSTALAR_DESDE`). Se puede volver a correr sin problema.
+- Opcional: **`revisarPlanillas()`** → solo informa (no cambia nada).
 - Las planillas nuevas que crea la app ya nacen con el desplegable (`prepararCCO_()` en el paso 5).
 - *Herramientas: Apps Script + Google Sheets + ScriptApp (disparadores) + PropertiesService*
 

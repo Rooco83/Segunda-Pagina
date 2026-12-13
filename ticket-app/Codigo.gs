@@ -731,34 +731,57 @@ function limpiarNombre_(t) {
 //  5) Desplegable de EVENTO (CCO) en las planillas
 //     Cada planilla tiene una solapa OCULTA "_listas" con los eventos de la planilla matriz
 //     (los mismos que muestra la app). La columna EVENTO (CCO) toma su desplegable de ahí.
-//     La lista se mantiene al día sola cada vez que cambia la matriz (ver activarActualizacionAutomatica).
+//     La lista se mantiene al día sola cada vez que cambia la matriz (ver activarActualizacionAutomatica_).
 //     NUNCA se cambian los datos ya cargados: un evento que no esté en la matriz queda como está, con aviso.
 //
-//  Para las planillas que ya existen, correr UNA vez desde el editor (botón ▶ Ejecutar), en este orden:
-//    1) revisarPlanillas()                → solo informa, no cambia nada
-//    2) probarEnCarpetaDePrueba()         → aplica solo en la carpeta CARPETA_PRUEBA (copias)
-//    3) actualizarTodasLasPlanillas()     → aplica en todas (si se corta por tiempo, se vuelve a correr)
-//    4) activarActualizacionAutomatica()  → la lista se actualiza sola cuando cambia la matriz
+//  ★ UN SOLO PASO para las planillas que ya existen: elegí "instalarDesplegables" en la lista de
+//    arriba del editor y tocá ▶ Ejecutar (aceptá los permisos que pida Google). Hace todo solo:
+//    pone el desplegable en todas las planillas y deja andando la actualización automática.
+//    Si son muchas planillas, sigue sola al minuto. Se puede correr de nuevo sin problema.
+//  (Opcional) revisarPlanillas() → solo muestra un informe, no cambia nada.
 // ─────────────────────────────────────────────────────────────────────────
 const HOJA_LISTAS = '_listas';
 const PROP_HASH_CCOS = 'CCOS_HASH';
-const CARPETA_PRUEBA = ''; // para el paso 2: pegá acá el ID de una carpeta con COPIAS de planillas
+const PROP_INSTALAR_DESDE = 'CCO_INSTALAR_DESDE';
+const PROP_INSTALAR_ERRORES = 'CCO_INSTALAR_ERRORES';
+
+function instalarDesplegables() {
+  activarActualizacionAutomatica_();
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(PROP_INSTALAR_DESDE);
+  props.setProperty(PROP_INSTALAR_ERRORES, '0');
+  const res = continuarInstalacionDesplegables();
+  Logger.log(informeCCO_('INSTALACIÓN del desplegable', res) + '\n\n' + (res.pendientes
+    ? '⏳ Son muchas planillas: las que faltan se hacen solas en un minuto. No tenés que hacer nada más.'
+    : '✅ Listo. No tenés que hacer nada más.'));
+}
+
+// Sigue la instalación donde quedó. La llama un disparador de un solo uso cuando no alcanzó el tiempo.
+function continuarInstalacionDesplegables() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'continuarInstalacionDesplegables') ScriptApp.deleteTrigger(t);
+  });
+  const props = PropertiesService.getScriptProperties();
+  const res = recorrerPlanillas_('aplicar', CONFIG.ROOT_FOLDER_ID, props.getProperty(PROP_INSTALAR_DESDE) || '');
+  const errores = Number(props.getProperty(PROP_INSTALAR_ERRORES) || 0) + res.errores.length;
+  if (res.pendientes) {
+    props.setProperty(PROP_INSTALAR_DESDE, res.ultimoId);
+    props.setProperty(PROP_INSTALAR_ERRORES, String(errores));
+    ScriptApp.newTrigger('continuarInstalacionDesplegables').timeBased().after(60 * 1000).create();
+  } else {
+    props.deleteProperty(PROP_INSTALAR_DESDE);
+    props.deleteProperty(PROP_INSTALAR_ERRORES);
+    if (!errores) props.setProperty(PROP_HASH_CCOS, res.hash); // si hubo errores, la revisión de cada hora lo completa
+  }
+  return res;
+}
 
 function revisarPlanillas() {
-  Logger.log(informeCCO_('REVISIÓN (no se cambió nada)', recorrerPlanillas_('informar', CONFIG.ROOT_FOLDER_ID)));
-}
-function probarEnCarpetaDePrueba() {
-  if (!CARPETA_PRUEBA) throw new Error('Primero pegá el ID de la carpeta de prueba en CARPETA_PRUEBA (arriba de esta función).');
-  Logger.log(informeCCO_('PRUEBA en la carpeta de prueba', recorrerPlanillas_('aplicar', CARPETA_PRUEBA)));
-}
-function actualizarTodasLasPlanillas() {
-  const res = recorrerPlanillas_('aplicar', CONFIG.ROOT_FOLDER_ID);
-  if (!res.pendientes && !res.errores.length) PropertiesService.getScriptProperties().setProperty(PROP_HASH_CCOS, res.hash);
-  Logger.log(informeCCO_('ACTUALIZACIÓN de todas las planillas', res));
+  Logger.log(informeCCO_('REVISIÓN (no se cambió nada)', recorrerPlanillas_('informar', CONFIG.ROOT_FOLDER_ID, '')));
 }
 
 // Activa la actualización automática de la lista: apenas se edita la planilla matriz y, por las dudas, cada hora.
-function activarActualizacionAutomatica() {
+function activarActualizacionAutomatica_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'sincronizarListaDeEventos') ScriptApp.deleteTrigger(t);
   });
@@ -875,14 +898,12 @@ function aplicarDesplegableCCO_(hoja, c, rangoLista) {
 }
 
 // Todas las planillas "Rendicion …" debajo de una carpeta (sin entrar a las carpetas de Imágenes).
-// En la carpeta de prueba también toma las copias ("Copia de Rendicion …").
 function listarPlanillas_(carpetaId) {
   const out = [], pend = [DriveApp.getFolderById(carpetaId)];
-  const patron = carpetaId === CONFIG.ROOT_FOLDER_ID ? /^Rendicion/ : /^(Copia de )?Rendicion/i;
   while (pend.length) {
     const f = pend.pop();
     const files = f.getFilesByType(MimeType.GOOGLE_SHEETS);
-    while (files.hasNext()) { const x = files.next(); if (patron.test(x.getName())) out.push(x); }
+    while (files.hasNext()) { const x = files.next(); if (x.getName().indexOf('Rendicion') === 0) out.push(x); }
     const subs = f.getFolders();
     while (subs.hasNext()) { const s = subs.next(); if (s.getName() !== CONFIG.CARPETA_IMAGENES) pend.push(s); }
   }
@@ -890,15 +911,20 @@ function listarPlanillas_(carpetaId) {
 }
 
 // modo 'informar': no cambia nada. modo 'aplicar': pone la lista y el desplegable donde falten.
-function recorrerPlanillas_(modo, carpetaId) {
+// desdeId: para seguir donde quedó una corrida anterior (las planillas se recorren siempre en el mismo orden).
+function recorrerPlanillas_(modo, carpetaId, desdeId) {
   const t0 = Date.now(), lista = leerCCOs_(), hash = hashLista_(lista), enLista = {};
   lista.forEach(function (v) { enLista[v] = true; });
   const res = { hash: hash, eventos: lista.length, planillas: 0, solapas: 0, yaTenian: 0, agregados: 0, listas: 0,
-                otras: [], fueraDeLista: {}, pendientes: 0, errores: [] };
-  const archivos = listarPlanillas_(carpetaId);
+                otras: [], fueraDeLista: {}, pendientes: 0, errores: [], ultimoId: '' };
+  const archivos = listarPlanillas_(carpetaId)
+    .map(function (f) { return { f: f, id: f.getId() }; })
+    .sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
   for (var i = 0; i < archivos.length; i++) {
+    if (desdeId && archivos[i].id <= desdeId) continue; // ya hecha en una corrida anterior
     if (Date.now() - t0 > 5 * 60 * 1000) { res.pendientes = archivos.length - i; break; }
-    const file = archivos[i];
+    const file = archivos[i].f;
+    res.ultimoId = archivos[i].id;
     try {
       const ss = SpreadsheetApp.open(file);
       res.planillas++;
@@ -940,6 +966,6 @@ function informeCCO_(titulo, r) {
   fuera.forEach(function (v) { L.push('  • ' + v + '  (' + r.fueraDeLista[v] + (r.fueraDeLista[v] === 1 ? ' fila)' : ' filas)')); });
   if (r.otras.length) { L.push('', 'Solapas que no son de gastos (no se tocan):'); r.otras.forEach(function (o) { L.push('  • ' + o); }); }
   if (r.errores.length) { L.push('', 'ERRORES:'); r.errores.forEach(function (e) { L.push('  • ' + e); }); }
-  if (r.pendientes) L.push('', '⏱️ Faltan ' + r.pendientes + ' planillas por el límite de tiempo: volvé a correr la misma función y sigue desde ahí.');
+  if (r.pendientes) L.push('', '⏱️ Faltan ' + r.pendientes + ' planillas por el límite de tiempo de Google.');
   return L.join('\n');
 }
